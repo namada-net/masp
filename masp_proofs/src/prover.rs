@@ -331,9 +331,10 @@ impl TxProver for LocalTxProver {
         &self,
         merkle_path: MerklePath<Node>,
         new_cmus: Vec<Node>,
+        challenge: bls12_381::Scalar,
     ) -> Result<([u8; GROTH_PROOF_SIZE], Node, bls12_381::Scalar), ()> {
         let (proof, new_root, challenge_response) =
-            append_proof(merkle_path, new_cmus, &self.append_params, &self.append_vk)?;
+            append_proof(merkle_path, new_cmus, challenge, &self.append_params, &self.append_vk)?;
 
         let mut zkproof = [0u8; GROTH_PROOF_SIZE];
         proof

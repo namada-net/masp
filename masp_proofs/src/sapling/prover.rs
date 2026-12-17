@@ -328,6 +328,7 @@ impl SaplingProvingContext {
 pub fn append_proof(
     merkle_path: MerklePath<Node>,
     new_cmus: Vec<Node>,
+    challenge: bls12_381::Scalar,
     proving_key: &Parameters<Bls12>,
     verifying_key: &PreparedVerifyingKey<Bls12>,
 ) -> Result<(Proof<Bls12>, Node, bls12_381::Scalar), ()> {
@@ -337,6 +338,7 @@ pub fn append_proof(
     // We already have the full witness for our circuit
     let instance = Append {
         old_size: Some(merkle_path.position.into()),
+        challenge: Some(challenge),
         auth_path: merkle_path
             .auth_path
             .iter()
@@ -354,19 +356,20 @@ pub fn append_proof(
 
     // Try to verify the proof:
     // Construct public input for circuit
-    let mut public_input = [bls12_381::Scalar::ZERO; 4];
+    let mut public_input = [bls12_381::Scalar::ZERO; 5];
     public_input[0] = merkle_path.position.into();
     public_input[1] = merkle_path.root(Node::blank()).into();
     public_input[2] = merkle_path.batch_root(new_cmus.clone())?.into();
+    public_input[3] = challenge;
     for cmu in new_cmus.iter().rev() {
-        public_input[3] *= public_input[2];
-        public_input[3] += bls12_381::Scalar::from(*cmu);
+        public_input[4] *= challenge;
+        public_input[4] += bls12_381::Scalar::from(*cmu);
     }
 
     // Verify the proof
     verify_proof(verifying_key, &proof, &public_input[..]).map_err(|_| ())?;
 
-    Ok((proof, Node::from_scalar(public_input[2]), public_input[3]))
+    Ok((proof, Node::from_scalar(public_input[2]), public_input[4]))
 }
 
 // Convert i128 to Jubjub scalar respecting the modulus

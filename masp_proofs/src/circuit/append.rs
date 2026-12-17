@@ -24,6 +24,9 @@ pub struct Append {
 
     /// The notes being added to the Merkle tree
     pub new_cmus: Vec<Option<bls12_381::Scalar>>,
+
+    /// The Fiat-Shamir challenge
+    pub challenge: Option<bls12_381::Scalar>,
 }
 
 // Constrain the given value to have the given bit width. Return
@@ -365,6 +368,11 @@ impl Circuit<bls12_381::Scalar> for Append {
         }
         // Expose the new root
         cur.inputize(cs.namespace(|| "new root"))?;
+        // Allocate the Fiat-Shamir challenge that will be exposed.
+        let challenge =
+            num::AllocatedNum::alloc_input(cs.namespace(|| "Fiat-Shamir challenge"), || {
+                Ok(*self.challenge.get()?)
+            })?;
         // Evaluate a polynomial on the root hash
         // Start evaluating polynomial on challenge point
         let mut cmu_response =
@@ -381,12 +389,12 @@ impl Circuit<bls12_381::Scalar> for Append {
             let partial_cmu_response = num::AllocatedNum::alloc(
                 cs.namespace(|| format!("partial cmu response {}", i)),
                 || {
-                    Ok(cmu_response.get_value().get()? * cur.get_value().get()?
+                    Ok(cmu_response.get_value().get()? * challenge.get_value().get()?
                         + cmu.get_value().get()?)
                 },
             )?;
             let la = LinearCombination::from_variable(cmu_response.get_variable());
-            let lb = LinearCombination::from_variable(cur.get_variable());
+            let lb = LinearCombination::from_variable(challenge.get_variable());
             let lc = LinearCombination::from_variable(partial_cmu_response.get_variable())
                 - cmu.get_variable();
             cs.enforce(
@@ -447,6 +455,7 @@ fn test_append_circuit_with_bls12_381() {
             let instance = Append {
                 old_size: Some(old_size_scalar),
                 auth_path: auth_path.clone(),
+                challenge: Some(new_root.into()),
                 new_cmus: leaves[k..(k + BATCH_SIZE)]
                     .iter()
                     .map(|x| Some(bls12_381::Scalar::from(*x)))
@@ -459,7 +468,7 @@ fn test_append_circuit_with_bls12_381() {
             assert_eq!(cs.num_constraints(), 472649);
             assert_eq!(
                 cs.hash(),
-                "456402a5f7d0ab69e4d6b5213cb5c5f3a71f685e6d399b96552e67b053566653"
+                "38491f605a04d4793151ee33013662db0630d5a51a8ac9b50ae06c8233a857a3"
             );
 
             for (m, elt) in auth_path.iter().enumerate() {
@@ -468,7 +477,7 @@ fn test_append_circuit_with_bls12_381() {
                     elt.unwrap()
                 );
             }
-            assert_eq!(cs.num_inputs(), 5);
+            assert_eq!(cs.num_inputs(), 6);
             assert_eq!(cs.get_input(0, "ONE"), bls12_381::Scalar::ONE);
             assert_eq!(
                 cs.get_input(1, "old Merkle tree size/input num"),
@@ -487,7 +496,8 @@ fn test_append_circuit_with_bls12_381() {
                 response *= bls12_381::Scalar::from(new_root);
                 response += bls12_381::Scalar::from(leaves[old_size + m]);
             }
-            assert_eq!(cs.get_input(4, "cmu response/input variable"), response);
+            assert_eq!(cs.get_input(4, "Fiat-Shamir challenge/input num"), new_root.into());
+            assert_eq!(cs.get_input(5, "cmu response/input variable"), response);
         }
     }
 }
@@ -536,6 +546,7 @@ fn test_variable_sized_append_circuit_with_bls12_381() {
             let instance = Append {
                 old_size: Some(old_size_scalar),
                 auth_path: auth_path.clone(),
+                challenge: Some(new_root.into()),
                 new_cmus: leaves[old_size..(old_size + (i as usize))]
                     .iter()
                     .map(|x| Some(bls12_381::Scalar::from(*x)))
@@ -552,7 +563,7 @@ fn test_variable_sized_append_circuit_with_bls12_381() {
                     elt.unwrap()
                 );
             }
-            assert_eq!(cs.num_inputs(), 5);
+            assert_eq!(cs.num_inputs(), 6);
             assert_eq!(cs.get_input(0, "ONE"), bls12_381::Scalar::ONE);
             assert_eq!(
                 cs.get_input(1, "old Merkle tree size/input num"),
@@ -571,7 +582,8 @@ fn test_variable_sized_append_circuit_with_bls12_381() {
                 response *= bls12_381::Scalar::from(new_root);
                 response += bls12_381::Scalar::from(leaves[old_size + (m as usize)]);
             }
-            assert_eq!(cs.get_input(4, "cmu response/input variable"), response);
+            assert_eq!(cs.get_input(4, "Fiat-Shamir challenge/input num"), new_root.into());
+            assert_eq!(cs.get_input(5, "cmu response/input variable"), response);
         }
     }
 }

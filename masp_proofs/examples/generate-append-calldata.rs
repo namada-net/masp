@@ -58,10 +58,11 @@ fn main() {
     }
 
     let k = i as usize;
-
+    let challenge = bls12_381::Scalar::random(&mut rng);
     let (proof, new_root, response) = append_proof(
         auth_path,
         leaves[k..(k + BATCH_SIZE)].to_vec(),
+        challenge,
         &proving_key,
         &prepare_verifying_key(&proving_key.vk),
     ).expect("failed to generate append proof");
@@ -75,7 +76,7 @@ fn main() {
     let pi_c_g1_x = proof.c.x();
     let pi_c_g1_y = proof.c.y();
     println!(
-        "[{}, {}, {}, {}], [[{}, {}, {}, {}],[{}, {}, {}, {}]], [{}, {}, {}, {}], [{}, {}, {}, {}]",
+        "[{}, {}, {}, {}], [[{}, {}, {}, {}],[{}, {}, {}, {}]], [{}, {}, {}, {}], [{}, {}, {}, {}, {}]",
         hi_string(pi_a_g1_x),
         lo_string(pi_a_g1_x),
         hi_string(pi_a_g1_y),
@@ -95,6 +96,7 @@ fn main() {
         to_string(old_size_scalar),
         to_string(bls12_381::Scalar::from(old_root)),
         to_string(bls12_381::Scalar::from(new_root)),
+        to_string(challenge),
         to_string(response),
     );
 }

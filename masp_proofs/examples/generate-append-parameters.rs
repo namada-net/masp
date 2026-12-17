@@ -11,6 +11,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         auth_path: vec![None; SAPLING_COMMITMENT_TREE_DEPTH],
         new_cmus: vec![None; BATCH_SIZE],
         old_size: None,
+        challenge: None,
     };
     let params = groth16::generate_random_parameters::<Bls12, _, _>(c, &mut OsRng)
         .expect("unable to generate random parameters for append circuit");
