@@ -25,6 +25,11 @@ use masp_primitives::{
 use rand_core::OsRng;
 use std::ops::{AddAssign, Neg};
 use group::ff::PrimeField;
+use crate::circuit::append::BATCH_SIZE;
+use sha3::{Digest, Keccak256};
+
+/// Domain tag that Masp.synchronize prepends, unpadded, via abi.encodePacked
+const APPEND_CHALLENGE_DOMAIN: &[u8] = b"MASPAppChallenge";
 
 /// A context object for creating the Sapling components of a Zcash transaction.
 pub struct SaplingProvingContext {
@@ -322,18 +327,62 @@ impl SaplingProvingContext {
     }
 }
 
+/// Derive the Append challenge as Masp.synchronize does:
+/// keccak256(abi.encodePacked("MASPAppChallenge", uint256(newRoot), linearQueue)) mod r,
+/// where linearQueue holds all BATCH_SIZE leaves, first leaf first, blank padding included.
+pub fn append_challenge(new_root: Node, new_cmus: &[Node]) -> bls12_381::Scalar {
+    let mut hasher = Keccak256::new();
+    hasher.update(APPEND_CHALLENGE_DOMAIN);
+    {
+        // Reverse the new root's bytes
+        let mut word = new_root.into_repr();
+        word.reverse();
+        hasher.update(word);
+    }
+    for cmu in new_cmus {
+        // abi.encodePacked pads array elements to 32 bytes
+        let mut word = cmu.into_repr();
+        word.reverse();
+        hasher.update(word);
+    }
+    // Put challenge into little-endian
+    let mut digest: [u8; 32] = hasher.finalize().into();
+    digest.reverse();
+    // Extract lower limb of the hash
+    let mut digest_lo = [0u8; 32];
+    digest_lo[..16].copy_from_slice(&digest[..16]);
+    let digest_lo = bls12_381::Scalar::from_bytes_le(&digest_lo).unwrap();
+    // Extract higher limb of the hash
+    let mut digest_hi = [0u8; 32];
+    digest_hi[..16].copy_from_slice(&digest[16..]);
+    let digest_hi = bls12_381::Scalar::from_bytes_le(&digest_hi).unwrap();
+    // Recombine the limbs
+    let base = bls12_381::Scalar::from_u64s_le(&[0, 0, 1, 0]).unwrap();
+    digest_lo + digest_hi * base
+}
+
 /// Create a new Merkle tree root by inserting new note commitments at the
 /// given path and also return a proof that the new root was computed
 /// correctly.
 pub fn append_proof(
     merkle_path: MerklePath<Node>,
-    new_cmus: Vec<Node>,
-    challenge: bls12_381::Scalar,
+    mut new_cmus: Vec<Node>,
     proving_key: &Parameters<Bls12>,
     verifying_key: &PreparedVerifyingKey<Bls12>,
-) -> Result<(Proof<Bls12>, Node, bls12_381::Scalar), ()> {
+) -> Result<(Proof<Bls12>, Node, bls12_381::Scalar, bls12_381::Scalar), ()> {
     // Initialize secure RNG
     let mut rng = OsRng;
+
+    // The circuit and the contract both work on exactly BATCH_SIZE leaves, with
+    // the queue padded by blank leaves. Blank leaves don't change the root.
+    if new_cmus.len() > BATCH_SIZE {
+        return Err(());
+    }
+    new_cmus.resize(BATCH_SIZE, Node::blank());
+
+    // Compute the roots and the challenge as the contract will
+    let new_root = merkle_path.batch_root(new_cmus.clone())?.into();
+    let challenge = append_challenge(new_root, &new_cmus);
 
     // We already have the full witness for our circuit
     let instance = Append {
@@ -359,7 +408,7 @@ pub fn append_proof(
     let mut public_input = [bls12_381::Scalar::ZERO; 5];
     public_input[0] = merkle_path.position.into();
     public_input[1] = merkle_path.root(Node::blank()).into();
-    public_input[2] = merkle_path.batch_root(new_cmus.clone())?.into();
+    public_input[2] = new_root.into();
     public_input[3] = challenge;
     for cmu in new_cmus.iter().rev() {
         public_input[4] *= challenge;
@@ -369,7 +418,7 @@ pub fn append_proof(
     // Verify the proof
     verify_proof(verifying_key, &proof, &public_input[..]).map_err(|_| ())?;
 
-    Ok((proof, Node::from_scalar(public_input[2]), public_input[4]))
+    Ok((proof, Node::from_scalar(public_input[2]), public_input[3], public_input[4]))
 }
 
 // Convert i128 to Jubjub scalar respecting the modulus

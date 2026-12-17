@@ -93,8 +93,7 @@ pub trait TxProver {
         &self,
         merkle_path: MerklePath<Node>,
         new_cmus: Vec<Node>,
-        challenge: bls12_381::Scalar,
-    ) -> Result<([u8; GROTH_PROOF_SIZE], Node, bls12_381::Scalar), ()>;
+    ) -> Result<([u8; GROTH_PROOF_SIZE], Node, bls12_381::Scalar, bls12_381::Scalar), ()>;
 
     /// Create the `bindingSig` for a Sapling transaction. All calls to
     /// [`TxProver::spend_proof`] and [`TxProver::output_proof`] must be completed before
@@ -202,9 +201,8 @@ pub mod mock {
             &self,
             merkle_path: MerklePath<Node>,
             new_cmus: Vec<Node>,
-            _challenge: bls12_381::Scalar,
-        ) -> Result<([u8; GROTH_PROOF_SIZE], Node, bls12_381::Scalar), ()> {
-            Ok(([0u8; GROTH_PROOF_SIZE], merkle_path.batch_root(new_cmus)?, bls12_381::Scalar::ZERO))
+        ) -> Result<([u8; GROTH_PROOF_SIZE], Node, bls12_381::Scalar, bls12_381::Scalar), ()> {
+            Ok(([0u8; GROTH_PROOF_SIZE], merkle_path.batch_root(new_cmus)?, bls12_381::Scalar::ZERO, bls12_381::Scalar::ZERO))
         }
 
         fn binding_sig(

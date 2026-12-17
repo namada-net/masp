@@ -58,11 +58,9 @@ fn main() {
     }
 
     let k = i as usize;
-    let challenge = bls12_381::Scalar::random(&mut rng);
-    let (proof, new_root, response) = append_proof(
+    let (proof, new_root, challenge, response) = append_proof(
         auth_path,
         leaves[k..(k + BATCH_SIZE)].to_vec(),
-        challenge,
         &proving_key,
         &prepare_verifying_key(&proving_key.vk),
     ).expect("failed to generate append proof");
