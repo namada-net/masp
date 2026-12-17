@@ -381,7 +381,7 @@ pub fn append_proof(
     new_cmus.resize(BATCH_SIZE, Node::blank());
 
     // Compute the roots and the challenge as the contract will
-    let new_root = merkle_path.batch_root(new_cmus.clone())?.into();
+    let new_root = merkle_path.batch_root(new_cmus.clone())?;
     let challenge = append_challenge(new_root, &new_cmus);
 
     // We already have the full witness for our circuit
@@ -455,7 +455,7 @@ pub fn authenticate_proof(
     max_asset_types: usize,
     proving_key: &Parameters<Bls12>,
     verifying_key: &PreparedVerifyingKey<Bls12>,
-) -> Result<(Proof<Bls12>, bls12_381::Scalar, bls12_381::Scalar, bls12_381::Scalar, bls12_381::Scalar), ()> {
+) -> Result<(Proof<Bls12>, bls12_381::Scalar, bls12_381::Scalar, bls12_381::Scalar, bls12_381::Scalar, bls12_381::Scalar), ()> {
     // Initialize secure RNG
     let mut rng = OsRng;
 
@@ -464,6 +464,7 @@ pub fn authenticate_proof(
     for (i, (asset_type, value)) in value_sum.components().enumerate() {
         value_balance[i] = (Some(asset_type.asset_generator()), Some(i128_to_scalar(*value)));
     }
+    let challenge = bls12_381::Scalar::ZERO;
     // We now have the full witness for our circuit
     let instance = Authenticate {
         binding_c: Some(binding_c),
@@ -473,6 +474,7 @@ pub fn authenticate_proof(
         binding_sig: Some(binding_sig),
         spend_auths_sig: Some(spend_auths_sig),
         value_balance: value_balance.clone(),
+        challenge: Some(challenge),
     };
     // Create proof
     let proof =
@@ -512,30 +514,31 @@ pub fn authenticate_proof(
     x_vars.push(value_sum.to_affine().get_u());
     y_vars.push(value_sum.to_affine().get_v());
     // Compute the challenges
-    let mut x_challenge = Node::blank();
-    let mut y_challenge = Node::blank();
+    let mut x_commit = Node::blank();
+    let mut y_commit = Node::blank();
     for (i, (x_var, y_var)) in x_vars.iter().zip(y_vars.iter()).enumerate().rev() {
-        x_challenge = Node::combine(i, &Node::from_scalar(*x_var), &x_challenge);
-        y_challenge = Node::combine(i, &Node::from_scalar(*y_var), &y_challenge);
+        x_commit = Node::combine(i, &Node::from_scalar(*x_var), &x_commit);
+        y_commit = Node::combine(i, &Node::from_scalar(*y_var), &y_commit);
     }
     // Compute the challenge responses
-    let x_challenge = bls12_381::Scalar::from(x_challenge);
-    let y_challenge = bls12_381::Scalar::from(y_challenge);
+    let x_commit = bls12_381::Scalar::from(x_commit);
+    let y_commit = bls12_381::Scalar::from(y_commit);
     let mut x_response = bls12_381::Scalar::ZERO;
     let mut y_response = bls12_381::Scalar::ZERO;
     for (x_var, y_var) in x_vars.into_iter().zip(y_vars) {
-        x_response = x_response * x_challenge + x_var;
-        y_response = y_response * y_challenge + y_var;
+        x_response = x_response * challenge + x_var;
+        y_response = y_response * challenge + y_var;
     }
     // Try to verify the proof:
     // Construct public input for circuit
-    let mut public_input = [bls12_381::Scalar::ZERO; 4];
-    public_input[0] = x_challenge;
-    public_input[1] = x_response;
-    public_input[2] = y_challenge;
-    public_input[3] = y_response;
+    let mut public_input = [bls12_381::Scalar::ZERO; 5];
+    public_input[0] = challenge;
+    public_input[1] = x_commit;
+    public_input[2] = x_response;
+    public_input[3] = y_commit;
+    public_input[4] = y_response;
 
     // Verify the proof
     verify_proof(verifying_key, &proof, &public_input[..]).map_err(|_| ())?;
-    Ok((proof, public_input[0], public_input[1], public_input[2], public_input[3]))
+    Ok((proof, public_input[1], public_input[3], public_input[0], public_input[2], public_input[4]))
 }

@@ -84,7 +84,7 @@ pub trait TxProver {
         spend_auths_sig: Signature,
         value_sum: I128Sum,
         max_asset_types: usize,
-    ) -> Result<([u8; GROTH_PROOF_SIZE], bls12_381::Scalar, bls12_381::Scalar, bls12_381::Scalar, bls12_381::Scalar), ()>;
+    ) -> Result<([u8; GROTH_PROOF_SIZE], bls12_381::Scalar, bls12_381::Scalar, bls12_381::Scalar, bls12_381::Scalar, bls12_381::Scalar), ()>;
 
     /// Create a new Merkle tree root by inserting new note commitments at the
     /// given path and also return a proof that the new root was computed
@@ -193,8 +193,8 @@ pub mod mock {
             _spend_auths_sig: Signature,
             _value_sum: I128Sum,
             _max_asset_types: usize,
-        ) -> Result<([u8; GROTH_PROOF_SIZE], bls12_381::Scalar, bls12_381::Scalar, bls12_381::Scalar, bls12_381::Scalar), ()> {
-            Ok(([0u8; GROTH_PROOF_SIZE], bls12_381::Scalar::ZERO, bls12_381::Scalar::ZERO, bls12_381::Scalar::ZERO, bls12_381::Scalar::ZERO))
+        ) -> Result<([u8; GROTH_PROOF_SIZE], bls12_381::Scalar, bls12_381::Scalar, bls12_381::Scalar, bls12_381::Scalar, bls12_381::Scalar), ()> {
+            Ok(([0u8; GROTH_PROOF_SIZE], bls12_381::Scalar::ZERO, bls12_381::Scalar::ZERO, bls12_381::Scalar::ZERO, bls12_381::Scalar::ZERO, bls12_381::Scalar::ZERO))
         }
 
         fn append_proof(

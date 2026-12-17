@@ -440,6 +440,7 @@ fn test_append_circuit_with_bls12_381() {
         for _j in 0..BATCH_SIZE {
             leaves.push(Node::from_scalar(bls12_381::Scalar::random(&mut rng)));
         }
+        let challenge = bls12_381::Scalar::random(&mut rng);
         let new_tree = FrozenCommitmentTree::new(&leaves);
         let new_root = new_tree.root();
 
@@ -455,7 +456,7 @@ fn test_append_circuit_with_bls12_381() {
             let instance = Append {
                 old_size: Some(old_size_scalar),
                 auth_path: auth_path.clone(),
-                challenge: Some(new_root.into()),
+                challenge: Some(challenge),
                 new_cmus: leaves[k..(k + BATCH_SIZE)]
                     .iter()
                     .map(|x| Some(bls12_381::Scalar::from(*x)))
@@ -493,10 +494,10 @@ fn test_append_circuit_with_bls12_381() {
             );
             let mut response = bls12_381::Scalar::ZERO;
             for m in (0..BATCH_SIZE).rev() {
-                response *= bls12_381::Scalar::from(new_root);
+                response *= bls12_381::Scalar::from(challenge);
                 response += bls12_381::Scalar::from(leaves[old_size + m]);
             }
-            assert_eq!(cs.get_input(4, "Fiat-Shamir challenge/input num"), new_root.into());
+            assert_eq!(cs.get_input(4, "Fiat-Shamir challenge/input num"), challenge.into());
             assert_eq!(cs.get_input(5, "cmu response/input variable"), response);
         }
     }
@@ -529,6 +530,7 @@ fn test_variable_sized_append_circuit_with_bls12_381() {
         let old_tree = FrozenCommitmentTree::new(&leaves);
         let old_root = old_tree.root();
         let auth_path = old_tree.path(leaves.len());
+        let challenge = bls12_381::Scalar::random(&mut rng);
         for _j in 0..i {
             leaves.push(Node::from_scalar(bls12_381::Scalar::random(&mut rng)));
         }
@@ -546,7 +548,7 @@ fn test_variable_sized_append_circuit_with_bls12_381() {
             let instance = Append {
                 old_size: Some(old_size_scalar),
                 auth_path: auth_path.clone(),
-                challenge: Some(new_root.into()),
+                challenge: Some(challenge),
                 new_cmus: leaves[old_size..(old_size + (i as usize))]
                     .iter()
                     .map(|x| Some(bls12_381::Scalar::from(*x)))
@@ -579,10 +581,10 @@ fn test_variable_sized_append_circuit_with_bls12_381() {
             );
             let mut response = bls12_381::Scalar::ZERO;
             for m in (0..i).rev() {
-                response *= bls12_381::Scalar::from(new_root);
+                response *= bls12_381::Scalar::from(challenge);
                 response += bls12_381::Scalar::from(leaves[old_size + (m as usize)]);
             }
-            assert_eq!(cs.get_input(4, "Fiat-Shamir challenge/input num"), new_root.into());
+            assert_eq!(cs.get_input(4, "Fiat-Shamir challenge/input num"), challenge.into());
             assert_eq!(cs.get_input(5, "cmu response/input variable"), response);
         }
     }

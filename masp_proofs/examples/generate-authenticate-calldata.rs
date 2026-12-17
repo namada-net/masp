@@ -79,7 +79,7 @@ fn main() {
     }
 
     // Generate an authenticate proof
-    let (proof, x_challenge, x_response, y_challenge, y_response) = authenticate_proof(
+    let (proof, x_commit, y_commit, challenge, x_response, y_response) = authenticate_proof(
         bvk,
         binding_c,
         binding_sig,
@@ -102,7 +102,7 @@ fn main() {
     let pi_c_g1_x = proof.c.x();
     let pi_c_g1_y = proof.c.y();
     println!(
-        "[{}, {}, {}, {}], [[{}, {}, {}, {}],[{}, {}, {}, {}]], [{}, {}, {}, {}], [{}, {}, {}, {}]",
+        "[{}, {}, {}, {}], [[{}, {}, {}, {}],[{}, {}, {}, {}]], [{}, {}, {}, {}], [{}, {}, {}, {}, {}]",
         hi_string(pi_a_g1_x),
         lo_string(pi_a_g1_x),
         hi_string(pi_a_g1_y),
@@ -119,9 +119,10 @@ fn main() {
         lo_string(pi_c_g1_x),
         hi_string(pi_c_g1_y),
         lo_string(pi_c_g1_y),
-        to_string(x_challenge),
+        to_string(challenge),
+        to_string(x_commit),
         to_string(x_response),
-        to_string(y_challenge),
+        to_string(y_commit),
         to_string(y_response),
     );
 }

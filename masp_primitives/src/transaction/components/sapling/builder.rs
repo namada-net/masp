@@ -1206,7 +1206,7 @@ impl<K: ExtendedKey + Debug + Clone + PartialEq + for<'a> MaybeArbitrary<'a>>
         }
         let (rks, spend_auths_c, spend_auths_sig) = spend_sig_internal(asks, ars, sighash_bytes, rng);
         // Prove that the signatures were computed correctly
-        let (zkproof, x_challenge, _, y_challenge, _) = prover.authenticate_proof(
+        let (zkproof, x_commit, y_commit, _challenge, _, _) = prover.authenticate_proof(
             bvk,
             binding_c,
             binding_sig,
@@ -1230,8 +1230,8 @@ impl<K: ExtendedKey + Debug + Clone + PartialEq + for<'a> MaybeArbitrary<'a>>
                     binding_sig,
                     spend_auths_sig,
                     zkproof,
-                    x_challenge,
-                    y_challenge,
+                    x_commit,
+                    y_commit,
                 },
             },
             self.authorization.tx_metadata,

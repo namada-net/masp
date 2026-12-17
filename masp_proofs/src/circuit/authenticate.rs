@@ -37,6 +37,8 @@ pub struct Authenticate {
     pub spend_auths_sig: Option<Signature>,
     /// Balancing value
     pub value_balance: Vec<(Option<jubjub::ExtendedPoint>, Option<jubjub::Fr>)>,
+    /// The Fiat-Shamir challenge
+    pub challenge: Option<bls12_381::Scalar>,
 }
 
 // Assert that the given point is the zero point
@@ -75,12 +77,12 @@ fn validate_signature<CS: ConstraintSystem<bls12_381::Scalar>>(
     let neg_s_times_p = ecc::fixed_base_multiplication(
         cs.namespace(|| "compute [-S]P"),
         base,
-        &neg_s,
+        neg_s,
     )?;
-    let c_times_vk = vk.mul(cs.namespace(|| "compute [c]vk"), &c)?;
+    let c_times_vk = vk.mul(cs.namespace(|| "compute [c]vk"), c)?;
     // The signature validation expression from the Redjubjub specification
     let expr = neg_s_times_p
-        .add(cs.namespace(|| "compute [-S]P + R"), &r)?
+        .add(cs.namespace(|| "compute [-S]P + R"), r)?
         .add(cs.namespace(|| "compute [-S]P + R + [c]vk"), &c_times_vk)?
         .double(cs.namespace(|| "signature verification first doubling"))?
         .double(cs.namespace(|| "signature verification second doubling"))?
@@ -161,14 +163,14 @@ where
 // Commit to the given vector of inputs
 pub fn commit<CS>(
     mut cs: CS,
-    vars: &Vec<num::AllocatedNum<bls12_381::Scalar>>,
+    vars: &[num::AllocatedNum<bls12_381::Scalar>],
 ) -> Result<num::AllocatedNum<bls12_381::Scalar>, SynthesisError> where
     CS: ConstraintSystem<bls12_381::Scalar>, {
     let blank = bls12_381::Scalar::from(Node::blank());
     // Where the commitment hashes are accumulated
     let mut commitment = num::AllocatedNum::alloc(
         cs.namespace(|| format!("partial commitment {}", vars.len())),
-        || Ok(bls12_381::Scalar::from(blank)),
+        || Ok(blank),
     )?;
     // Force our new variable to equal to the blank node
     let lc = LinearCombination::from_variable(commitment.get_variable()) - (blank, CS::one());
@@ -192,13 +194,14 @@ pub fn commit<CS>(
 // Expose a commitment to the given inputs and a polynomial computed over it
 pub fn fiat_shamir<CS>(
     mut cs: CS,
+    challenge: &num::AllocatedNum<bls12_381::Scalar>,
     vars: Vec<num::AllocatedNum<bls12_381::Scalar>>,
 ) -> Result<(), SynthesisError> where
     CS: ConstraintSystem<bls12_381::Scalar>, {
     // Commit to the private inputs
-    let challenge = commit(cs.namespace(|| "commit to inputs"), &vars)?;
+    let commit = commit(cs.namespace(|| "commit to inputs"), &vars)?;
     // Expose the challenge
-    challenge.inputize(cs.namespace(|| "challenge"))?;
+    commit.inputize(cs.namespace(|| "commit"))?;
     // Evaluate a polynomial on the challenge
     let mut response =
         num::AllocatedNum::alloc(cs.namespace(|| "zero"), || Ok(bls12_381::Scalar::ZERO))?;
@@ -307,9 +310,14 @@ impl Circuit<bls12_381::Scalar> for Authenticate {
         // Finally record the balancing value
         x_vars.push(value_balance.get_u().clone());
         y_vars.push(value_balance.get_v().clone());
+        // Allocate the Fiat-Shamir challenge that will be exposed.
+        let challenge =
+            num::AllocatedNum::alloc_input(cs.namespace(|| "Fiat-Shamir challenge"), || {
+                Ok(*self.challenge.get()?)
+            })?;
         // Expose the inputs
-        fiat_shamir(cs.namespace(|| "x variable inputs"), x_vars)?;
-        fiat_shamir(cs.namespace(|| "y variable inputs"), y_vars)?;
+        fiat_shamir(cs.namespace(|| "x variable inputs"), &challenge, x_vars)?;
+        fiat_shamir(cs.namespace(|| "y variable inputs"), &challenge, y_vars)?;
         Ok(())
     }
 }
@@ -355,6 +363,8 @@ fn test_authenticate_circuit_with_bls12_381() {
         // Sign random message
         let (spend_auths_c, spend_auths_sig) = rsks.sign(&data_to_be_signed1, &mut rng, g_sapling);
 
+        // Generate a challenge
+        let challenge = bls12_381::Scalar::random(&mut rng);
         // Generate a value balance
         let mut value_balance = Vec::new();
         let mut value_sum = I128Sum::zero();
@@ -378,6 +388,7 @@ fn test_authenticate_circuit_with_bls12_381() {
                 binding_sig: Some(binding_sig),
                 spend_auths_sig: Some(spend_auths_sig),
                 value_balance: value_balance.clone(),
+                challenge: Some(challenge),
             };
 
             instance.synthesize(&mut cs).unwrap();
@@ -405,7 +416,7 @@ fn test_authenticate_circuit_with_bls12_381() {
             assert_eq!(cs.get("-spend authorizations S as scalar/value/num"), neg_spend_auths_s);
             let spend_auths_c = bls12_381::Scalar::from_repr(spend_auths_c.to_repr()).unwrap();
             assert_eq!(cs.get("spend authorizations c as scalar/value/num"), spend_auths_c);
-            assert_eq!(cs.num_inputs(), 5);
+            assert_eq!(cs.num_inputs(), 6);
             assert_eq!(cs.get_input(0, "ONE"), bls12_381::Scalar::ONE);
             let mut x_vars = vec![
                 neg_binding_s,
@@ -431,17 +442,18 @@ fn test_authenticate_circuit_with_bls12_381() {
             let value_sum = jubjub::ExtendedPoint::from(&value_sum).mul_by_cofactor();
             x_vars.push(value_sum.to_affine().get_u());
             y_vars.push(value_sum.to_affine().get_v());
+            assert_eq!(cs.get_input(1, "Fiat-Shamir challenge/input num"), challenge);
 
-            let x_challenge = cs.get_input(1, "x variable inputs/challenge/input variable");
-            let y_challenge = cs.get_input(3, "y variable inputs/challenge/input variable");
+            let _x_commit = cs.get_input(2, "x variable inputs/commit/input variable");
+            let _y_commit = cs.get_input(4, "y variable inputs/commit/input variable");
             let mut x_response = bls12_381::Scalar::ZERO;
             let mut y_response = bls12_381::Scalar::ZERO;
             for (x_var, y_var) in x_vars.into_iter().zip(y_vars) {
-                x_response = x_response * x_challenge + x_var;
-                y_response = y_response * y_challenge + y_var;
+                x_response = x_response * challenge + x_var;
+                y_response = y_response * challenge + y_var;
             }
-            assert_eq!(cs.get_input(2, "x variable inputs/response/input variable"), x_response);
-            assert_eq!(cs.get_input(4, "y variable inputs/response/input variable"), y_response);
+            assert_eq!(cs.get_input(3, "x variable inputs/response/input variable"), x_response);
+            assert_eq!(cs.get_input(5, "y variable inputs/response/input variable"), y_response);
         }
     }
 }

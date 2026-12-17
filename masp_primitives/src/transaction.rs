@@ -711,8 +711,8 @@ impl Transaction {
                     binding_sig,
                     spend_auths_sig,
                     zkproof: authenticate_proof,
-                    x_challenge,
-                    y_challenge,
+                    x_commit: x_challenge,
+                    y_commit: y_challenge,
                 },
             }),
         )
@@ -801,8 +801,8 @@ impl Transaction {
                 writer.write_all(&bundle.authorization.zkproof)?;
                 bundle.authorization.binding_sig.write(&mut writer)?;
                 bundle.authorization.spend_auths_sig.write(&mut writer)?;
-                writer.write_all(bundle.authorization.x_challenge.to_repr().as_ref())?;
-                writer.write_all(bundle.authorization.y_challenge.to_repr().as_ref())?;
+                writer.write_all(bundle.authorization.x_commit.to_repr().as_ref())?;
+                writer.write_all(bundle.authorization.y_commit.to_repr().as_ref())?;
             }
         } else {
             CompactSize::write(&mut writer, 0)?;

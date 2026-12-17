@@ -54,9 +54,9 @@ pub struct Authorized {
     pub spend_auths_sig: redjubjub::Signature,
     pub zkproof: GrothProofBytes,
     #[borsh(serialize_with = "serialize_scalar", deserialize_with = "deserialize_scalar")]
-    pub x_challenge: bls12_381::Scalar,
+    pub x_commit: bls12_381::Scalar,
     #[borsh(serialize_with = "serialize_scalar", deserialize_with = "deserialize_scalar")]
-    pub y_challenge: bls12_381::Scalar,
+    pub y_commit: bls12_381::Scalar,
 }
 
 impl Authorization for Authorized {
@@ -784,8 +784,8 @@ pub mod testing {
                             binding_sig: bsk.sign(&fake_bvk_bytes, &mut rng, value_commitment_randomness_generator()).1,
                             spend_auths_sig: rks.sign(&fake_rks_bytes, &mut rng, spending_key_generator()).1,
                             zkproof,
-                            x_challenge,
-                            y_challenge,
+                            x_commit,
+                            y_commit,
                         },
                     }
                 )

@@ -14,6 +14,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         binding_sig: None,
         spend_auths_sig: None,
         value_balance: vec![(None, None); MAX_ASSETS],
+        challenge: None,
     };
     let params = groth16::generate_random_parameters::<Bls12, _, _>(c, &mut OsRng)
         .expect("unable to generate random parameters for authenticate circuit");
