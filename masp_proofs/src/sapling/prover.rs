@@ -31,6 +31,9 @@ use sha3::{Digest, Keccak256};
 /// Domain tag that Masp.synchronize prepends, unpadded, via abi.encodePacked
 const APPEND_CHALLENGE_DOMAIN: &[u8] = b"MASPAppChallenge";
 
+/// Domain tag that Masp.transfer prepends, unpadded, via abi.encodePacked
+const AUTHENTICATE_CHALLENGE_DOMAIN: &[u8] = b"MASPAutChallenge";
+
 /// A context object for creating the Sapling components of a Zcash transaction.
 pub struct SaplingProvingContext {
     bsk: jubjub::Fr,
@@ -345,20 +348,7 @@ pub fn append_challenge(new_root: Node, new_cmus: &[Node]) -> bls12_381::Scalar 
         word.reverse();
         hasher.update(word);
     }
-    // Put challenge into little-endian
-    let mut digest: [u8; 32] = hasher.finalize().into();
-    digest.reverse();
-    // Extract lower limb of the hash
-    let mut digest_lo = [0u8; 32];
-    digest_lo[..16].copy_from_slice(&digest[..16]);
-    let digest_lo = bls12_381::Scalar::from_bytes_le(&digest_lo).unwrap();
-    // Extract higher limb of the hash
-    let mut digest_hi = [0u8; 32];
-    digest_hi[..16].copy_from_slice(&digest[16..]);
-    let digest_hi = bls12_381::Scalar::from_bytes_le(&digest_hi).unwrap();
-    // Recombine the limbs
-    let base = bls12_381::Scalar::from_u64s_le(&[0, 0, 1, 0]).unwrap();
-    digest_lo + digest_hi * base
+    digest_to_scalar(hasher.finalize().into())
 }
 
 /// Create a new Merkle tree root by inserting new note commitments at the
@@ -441,6 +431,41 @@ pub fn i128_to_scalar(a: i128) -> jubjub::Fr {
     }
 }
 
+/// Reduce a big-endian Keccak digest modulo r, like Solidity's `uint256(digest) % r`
+fn digest_to_scalar(mut digest: [u8; 32]) -> bls12_381::Scalar {
+    // Put the digest into little-endian
+    digest.reverse();
+    // Split it into two 128-bit limbs, each of which is below r
+    let mut lo = [0u8; 32];
+    lo[..16].copy_from_slice(&digest[..16]);
+    let mut hi = [0u8; 32];
+    hi[..16].copy_from_slice(&digest[16..]);
+    let lo = bls12_381::Scalar::from_bytes_le(&lo).unwrap();
+    let hi = bls12_381::Scalar::from_bytes_le(&hi).unwrap();
+    // Recombine the limbs: lo + hi * 2^128
+    let base = bls12_381::Scalar::from_u64s_le(&[0, 0, 1, 0]).unwrap();
+    lo + hi * base
+}
+
+/// Derive the Authenticate challenge as Masp.transfer does:
+/// keccak256(abi.encodePacked(bytes16("MASPAutChallenge"), x_commit, y_commit, x_vars, y_vars)) mod r
+pub fn authenticate_challenge(
+    x_commit: bls12_381::Scalar,
+    y_commit: bls12_381::Scalar,
+    x_vars: &[bls12_381::Scalar],
+    y_vars: &[bls12_381::Scalar],
+) -> bls12_381::Scalar {
+    let mut hasher = Keccak256::new();
+    hasher.update(AUTHENTICATE_CHALLENGE_DOMAIN);
+    hasher.update(x_commit.to_bytes_be());
+    hasher.update(y_commit.to_bytes_be());
+    // abi.encodePacked concatenates array elements as 32-byte words
+    for var in x_vars.iter().chain(y_vars) {
+        hasher.update(var.to_bytes_be());
+    }
+    digest_to_scalar(hasher.finalize().into())
+}
+
 /// Prove that the given binding signature and spend authorizations siganture are
 /// valid with respect to the message constant. Also prove that the given value
 /// balance was computed correctly.
@@ -464,34 +489,19 @@ pub fn authenticate_proof(
     for (i, (asset_type, value)) in value_sum.components().enumerate() {
         value_balance[i] = (Some(asset_type.asset_generator()), Some(i128_to_scalar(*value)));
     }
-    let challenge = bls12_381::Scalar::ZERO;
-    // We now have the full witness for our circuit
-    let instance = Authenticate {
-        binding_c: Some(binding_c),
-        spend_auths_c: Some(spend_auths_c),
-        bvk: Some(bvk),
-        rks: Some(rks),
-        binding_sig: Some(binding_sig),
-        spend_auths_sig: Some(spend_auths_sig),
-        value_balance: value_balance.clone(),
-        challenge: Some(challenge),
-    };
-    // Create proof
-    let proof =
-        create_random_proof(instance, proving_key, &mut rng).expect("proving should not fail");
     // Extract the chalenge variables
     let binding_sig_r = jubjub::ExtendedPoint::from_bytes(&binding_sig.rbar()).unwrap().to_affine();
     let spend_auths_sig_r = jubjub::ExtendedPoint::from_bytes(&spend_auths_sig.rbar()).unwrap().to_affine();
     let neg_binding_s = -jubjub::Fr::from_repr(binding_sig.sbar()).unwrap();
     let neg_binding_s = bls12_381::Scalar::from_repr(neg_binding_s.to_repr()).unwrap();
-    let binding_c = bls12_381::Scalar::from_repr(binding_c.to_repr()).unwrap();
+    let binding_c_scalar = bls12_381::Scalar::from_repr(binding_c.to_repr()).unwrap();
     let neg_spend_auths_s = -jubjub::Fr::from_repr(spend_auths_sig.sbar()).unwrap();
     let neg_spend_auths_s = bls12_381::Scalar::from_repr(neg_spend_auths_s.to_repr()).unwrap();
-    let spend_auths_c = bls12_381::Scalar::from_repr(spend_auths_c.to_repr()).unwrap();
+    let spend_auths_c_scalar = bls12_381::Scalar::from_repr(spend_auths_c.to_repr()).unwrap();
     // Prepare the polynomial coefficients
     let mut x_vars = vec![
         neg_binding_s,
-        binding_c,
+        binding_c_scalar,
         bvk.0.to_affine().get_u(),
         rks.0.to_affine().get_u(),
         binding_sig_r.get_u(),
@@ -499,13 +509,13 @@ pub fn authenticate_proof(
     ];
     let mut y_vars = vec![
         neg_spend_auths_s,
-        spend_auths_c,
+        spend_auths_c_scalar,
         bvk.0.to_affine().get_v(),
         rks.0.to_affine().get_v(),
         binding_sig_r.get_v(),
         spend_auths_sig_r.get_v(),
     ];
-    for (asset_generator, value) in value_balance {
+    for (asset_generator, value) in value_balance.clone() {
         let value_commitment_generator = asset_generator.unwrap().mul_by_cofactor().to_affine();
         x_vars.push(value_commitment_generator.get_u());
         y_vars.push(bls12_381::Scalar::from_repr(value.unwrap().to_repr()).unwrap());
@@ -523,12 +533,28 @@ pub fn authenticate_proof(
     // Compute the challenge responses
     let x_commit = bls12_381::Scalar::from(x_commit);
     let y_commit = bls12_381::Scalar::from(y_commit);
+    // Derive the challenge from the commitments and the vectors, as the contract does
+    let challenge = authenticate_challenge(x_commit, y_commit, &x_vars, &y_vars);
     let mut x_response = bls12_381::Scalar::ZERO;
     let mut y_response = bls12_381::Scalar::ZERO;
     for (x_var, y_var) in x_vars.into_iter().zip(y_vars) {
         x_response = x_response * challenge + x_var;
         y_response = y_response * challenge + y_var;
     }
+    // We now have the full witness for our circuit
+    let instance = Authenticate {
+        binding_c: Some(binding_c),
+        spend_auths_c: Some(spend_auths_c),
+        bvk: Some(bvk),
+        rks: Some(rks),
+        binding_sig: Some(binding_sig),
+        spend_auths_sig: Some(spend_auths_sig),
+        value_balance,
+        challenge: Some(challenge),
+    };
+    // Create proof
+    let proof =
+        create_random_proof(instance, proving_key, &mut rng).expect("proving should not fail");
     // Try to verify the proof:
     // Construct public input for circuit
     let mut public_input = [bls12_381::Scalar::ZERO; 5];
