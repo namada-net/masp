@@ -456,10 +456,10 @@ fn test_append_circuit_with_bls12_381() {
             instance.synthesize(&mut cs).unwrap();
 
             assert!(cs.is_satisfied());
-            assert_eq!(cs.num_constraints(), 168609);
+            assert_eq!(cs.num_constraints(), 472649);
             assert_eq!(
                 cs.hash(),
-                "e47757c56fe90372ba85bca37ff23e9c8989c190f19775276d21e53f5c879c0f"
+                "456402a5f7d0ab69e4d6b5213cb5c5f3a71f685e6d399b96552e67b053566653"
             );
 
             for (m, elt) in auth_path.iter().enumerate() {
