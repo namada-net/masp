@@ -219,10 +219,11 @@ impl Circuit<bls12_381::Scalar> for Append {
                 cur_is_right,
             )?;
 
-            // We don't need to be strict, because the function is
-            // collision-resistant. If the prover witnesses a congruency,
-            // they will be unable to find an authentication path in the
-            // tree with high probability.
+            // We don't need to be strict here, because the old root is
+            // exposed as a public input that the contract fixes to its
+            // current root, which was computed canonically. If the prover
+            // witnesses a congruency, they will be unable to find an
+            // authentication path to that root with high probability.
             let mut preimage = vec![];
             preimage.extend(ul.to_bits_le(cs.namespace(|| "ul into bits"))?);
             preimage.extend(ur.to_bits_le(cs.namespace(|| "ur into bits"))?);
@@ -302,14 +303,17 @@ impl Circuit<bls12_381::Scalar> for Append {
             // Finally, hash pairs of elements
             for (j, pair) in prev_level.chunks(2).enumerate() {
                 let ur = pair.get(1).unwrap_or(&empty_root_alloc);
-                // We don't need to be strict, because the function is
-                // collision-resistant. If the prover witnesses a congruency,
-                // they will be unable to find an authentication path in the
-                // tree with high probability.
+                // We must be strict here. The new root is an output of this
+                // circuit, so if the prover could witness a congruency (the
+                // 255-bit encoding v + r of a node value v), they could
+                // publish a valid proof for a non-canonical root that nobody
+                // else can reproduce or extend.
                 let mut preimage = vec![];
+                preimage.extend(
+                    pair[0].to_bits_le_strict(cs.namespace(|| format!("ul {} into bits", j)))?,
+                );
                 preimage
-                    .extend(pair[0].to_bits_le(cs.namespace(|| format!("ul {} into bits", j)))?);
-                preimage.extend(ur.to_bits_le(cs.namespace(|| format!("ur {} into bits", j)))?);
+                    .extend(ur.to_bits_le_strict(cs.namespace(|| format!("ur {} into bits", j)))?);
 
                 // Compute the new subtree value
                 let cur = pedersen_hash::pedersen_hash(
@@ -348,13 +352,11 @@ impl Circuit<bls12_381::Scalar> for Append {
                 cur_is_right,
             )?;
 
-            // We don't need to be strict, because the function is
-            // collision-resistant. If the prover witnesses a congruency,
-            // they will be unable to find an authentication path in the
-            // tree with high probability.
+            // We must be strict here, because these hashes produce the new
+            // root, which is an output of this circuit (see above).
             let mut preimage = vec![];
-            preimage.extend(ul.to_bits_le(cs.namespace(|| "ul into bits"))?);
-            preimage.extend(ur.to_bits_le(cs.namespace(|| "ur into bits"))?);
+            preimage.extend(ul.to_bits_le_strict(cs.namespace(|| "ul into bits"))?);
+            preimage.extend(ur.to_bits_le_strict(cs.namespace(|| "ur into bits"))?);
 
             // Compute the new subtree value
             cur = pedersen_hash::pedersen_hash(
@@ -466,10 +468,10 @@ fn test_append_circuit_with_bls12_381() {
             instance.synthesize(&mut cs).unwrap();
 
             assert!(cs.is_satisfied());
-            assert_eq!(cs.num_constraints(), 472649);
+            assert_eq!(cs.num_constraints(), 554489);
             assert_eq!(
                 cs.hash(),
-                "38491f605a04d4793151ee33013662db0630d5a51a8ac9b50ae06c8233a857a3"
+                "a8b2f03f5739f749cee956f227c848105385ca6a967f20d1228ef43be763fde6"
             );
 
             for (m, elt) in auth_path.iter().enumerate() {
@@ -588,4 +590,125 @@ fn test_variable_sized_append_circuit_with_bls12_381() {
             assert_eq!(cs.get_input(5, "cmu response/input variable"), response);
         }
     }
+}
+
+#[test]
+fn test_append_circuit_rejects_non_canonical_node_encoding() {
+    use bellman::gadgets::test::*;
+    use group::ff::{Field, PrimeField, PrimeFieldBits};
+
+    use masp_primitives::merkle_tree::FrozenCommitmentTree;
+    use masp_primitives::sapling::Node;
+    use rand_core::SeedableRng;
+    use rand_xorshift::XorShiftRng;
+
+    // A scalar v with v + r < 2^255 (about 10% of all scalars) has a second
+    // 255-bit encoding, v + r, that satisfies a non-strict bit decomposition.
+    // If the circuit accepted it when hashing nodes into the new root, a
+    // prover could publish a valid proof for a root that nobody else can
+    // reproduce, freezing the pool.
+    let num_bits = bls12_381::Scalar::NUM_BITS as usize;
+    let mut modulus = (-bls12_381::Scalar::ONE).to_repr();
+    for byte in modulus.iter_mut() {
+        let (sum, carry) = byte.overflowing_add(1);
+        *byte = sum;
+        if !carry {
+            break;
+        }
+    }
+    // Return the little-endian bytes of v + r if it fits in 255 bits
+    let congruent_encoding = |v: bls12_381::Scalar| -> Option<[u8; 32]> {
+        let v_repr = v.to_repr();
+        let mut out = [0u8; 32];
+        let mut carry = 0u16;
+        for i in 0..32 {
+            let sum = v_repr[i] as u16 + modulus[i] as u16 + carry;
+            out[i] = sum as u8;
+            carry = sum >> 8;
+        }
+        (carry == 0 && out[31] >> 7 == 0).then_some(out)
+    };
+
+    let mut rng = XorShiftRng::from_seed([
+        0x58, 0x62, 0xbe, 0x3d, 0x76, 0x3d, 0x31, 0x8d, 0x17, 0xdb, 0x37, 0x32, 0x54, 0x06, 0xbc,
+        0xe5,
+    ]);
+
+    // An even old size makes the first new leaf a left child at height 0,
+    // so it is the value hashed under "build level 0/ul 0 into bits".
+    let old_size = 10;
+    let mut leaves = vec![];
+    for _ in 0..old_size {
+        leaves.push(Node::from_scalar(bls12_381::Scalar::random(&mut rng)));
+    }
+    let old_tree = FrozenCommitmentTree::new(&leaves);
+    let auth_path = old_tree.path(old_size);
+    // Pick a first new leaf that has a congruent 255-bit encoding
+    let (v, congruent) = loop {
+        let v = bls12_381::Scalar::random(&mut rng);
+        if let Some(c) = congruent_encoding(v) {
+            break (v, c);
+        }
+    };
+    leaves.push(Node::from_scalar(v));
+    for _ in 1..BATCH_SIZE {
+        leaves.push(Node::from_scalar(bls12_381::Scalar::random(&mut rng)));
+    }
+
+    let mut cs = TestConstraintSystem::new();
+    let instance = Append {
+        old_size: Some(bls12_381::Scalar::from(old_size as u64)),
+        auth_path: auth_path
+            .auth_path
+            .iter()
+            .map(|x| Some(bls12_381::Scalar::from(x.0)))
+            .collect(),
+        challenge: Some(bls12_381::Scalar::random(&mut rng)),
+        new_cmus: leaves[old_size..]
+            .iter()
+            .map(|x| Some(bls12_381::Scalar::from(*x)))
+            .collect(),
+    };
+    instance.synthesize(&mut cs).unwrap();
+    assert!(cs.is_satisfied());
+
+    let prefix = "build level 0/ul 0 into bits";
+    let bit_path = |k: usize| format!("{}/bit {}/boolean", prefix, k);
+
+    // Learn the order in which the decomposition gadget allocates its bits
+    let v_bits: Vec<bool> = v.to_le_bits().into_iter().take(num_bits).collect();
+    let honest: Vec<bool> = (0..num_bits)
+        .map(|k| cs.get(&bit_path(k)) == bls12_381::Scalar::ONE)
+        .collect();
+    let msb_first = if honest == v_bits {
+        false
+    } else {
+        let reversed: Vec<bool> = v_bits.iter().rev().copied().collect();
+        assert_eq!(honest, reversed, "unexpected bit allocation order");
+        true
+    };
+
+    // Overwrite the decomposition with the congruent encoding
+    for k in 0..num_bits {
+        let le = if msb_first { num_bits - 1 - k } else { k };
+        let bit = (congruent[le / 8] >> (le % 8)) & 1 == 1;
+        let value = if bit {
+            bls12_381::Scalar::ONE
+        } else {
+            bls12_381::Scalar::ZERO
+        };
+        cs.set(&bit_path(k), value);
+    }
+
+    // The decomposition itself must reject the congruent encoding. With a
+    // non-strict decomposition it passes, and the first failure only shows
+    // up downstream because the rest of this honest witness is now stale.
+    let failing = cs
+        .which_is_unsatisfied()
+        .expect("congruent encoding must not satisfy the circuit");
+    assert!(
+        failing.starts_with(prefix),
+        "congruent encoding passed the bit decomposition; first failure was at {}",
+        failing
+    );
 }

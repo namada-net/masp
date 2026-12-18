@@ -760,10 +760,10 @@ pub mod testing {
             fake_rks_bytes in prop::array::uniform32(prop::num::u8::ANY),
             zkproof in vec(any::<u8>(), GROTH_PROOF_SIZE)
                 .prop_map(|v| <[u8;GROTH_PROOF_SIZE]>::try_from(v.as_slice()).unwrap()),
-            x_challenge in vec(any::<u8>(), 32)
+            x_commit in vec(any::<u8>(), 32)
                 .prop_map(|v| <[u8;32]>::try_from(v.as_slice()).unwrap())
                 .prop_map(|v| bls12_381::Scalar::from_bytes_le(&v).unwrap()),
-            y_challenge in vec(any::<u8>(), 32)
+            y_commit in vec(any::<u8>(), 32)
                 .prop_map(|v| <[u8;32]>::try_from(v.as_slice()).unwrap())
                 .prop_map(|v| bls12_381::Scalar::from_bytes_le(&v).unwrap()),
         ) -> Option<Bundle<Authorized>> {
